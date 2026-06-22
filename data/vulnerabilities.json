@@ -1,0 +1,31 @@
+{
+  "vulnerabilities": [
+    {
+      "cve_id": "CVE-2024-3400",
+      "title": "Command injection in GlobalProtect gateway",
+      "severity": "critical",
+      "cvss": 10.0,
+      "summary": "Attackers may exploit vulnerable internet-facing VPN or authentication gateway appliances to execute commands and deploy web shell payloads.",
+      "mitigation": "Apply vendor hotfix, rotate credentials, inspect appliance logs, and hunt for post-exploitation indicators.",
+      "affected_assets": ["auth-gateway"]
+    },
+    {
+      "cve_id": "CVE-2023-34362",
+      "title": "MOVEit SQL injection exploitation pattern",
+      "severity": "critical",
+      "cvss": 9.8,
+      "summary": "Exploit attempts may create web shell artifacts and suspicious file transfer activity on public web portals.",
+      "mitigation": "Patch immediately, review upload directories, block suspicious sessions, and preserve forensic evidence.",
+      "affected_assets": ["web-portal-01"]
+    },
+    {
+      "cve_id": "CVE-2022-22965",
+      "title": "Spring4Shell remote code execution",
+      "severity": "high",
+      "cvss": 9.8,
+      "summary": "Java web applications may be exposed to remote code execution when vulnerable framework versions and deployment patterns align.",
+      "mitigation": "Upgrade Spring Framework, validate application packaging, and inspect web access logs for exploit strings.",
+      "affected_assets": ["web-portal-01"]
+    }
+  ]
+}

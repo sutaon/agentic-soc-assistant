@@ -1,0 +1,57 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "agentic-soc-assistant"
+version = "0.1.0"
+description = "Agentic SOC assistant with LangGraph workflow, MCP tools, hybrid RAG, observability, and offline evaluation."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "sutaon" }]
+dependencies = [
+  "langgraph>=0.2.0",
+  "mcp>=1.0.0",
+  "pydantic>=2.7.0",
+  "pydantic-settings>=2.2.1",
+  "typing-extensions>=4.10.0",
+]
+
+[project.optional-dependencies]
+observability = [
+  "langfuse>=2.0.0",
+  "opentelemetry-api>=1.25.0",
+  "opentelemetry-sdk>=1.25.0",
+  "opentelemetry-exporter-otlp>=1.25.0",
+]
+retrieval = [
+  "elasticsearch>=8.13.0",
+  "psycopg[binary]>=3.1.18",
+]
+eval = [
+  "deepeval>=1.0.0",
+  "ragas>=0.1.9",
+]
+dev = [
+  "pytest>=8.2.0",
+  "ruff>=0.5.0",
+]
+
+[project.scripts]
+agentic-soc = "agentic_soc.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["B008"]

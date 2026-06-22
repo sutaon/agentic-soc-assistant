@@ -1,0 +1,34 @@
+{
+  "assets": [
+    {
+      "asset_id": "asset-auth-001",
+      "hostname": "auth-gateway",
+      "owner": "Identity Platform Team",
+      "business_unit": "Corporate IT",
+      "criticality": "high",
+      "tags": ["identity", "mfa", "internet-facing"],
+      "ips": ["10.20.1.10", "203.0.113.10"],
+      "description": "Central authentication gateway for VPN and SSO traffic."
+    },
+    {
+      "asset_id": "asset-web-014",
+      "hostname": "web-portal-01",
+      "owner": "Customer Platform Team",
+      "business_unit": "Online Business",
+      "criticality": "critical",
+      "tags": ["web", "nginx", "internet-facing", "payment"],
+      "ips": ["10.30.5.14", "198.51.100.24"],
+      "description": "Public web portal handling customer sessions and payment callbacks."
+    },
+    {
+      "asset_id": "asset-db-007",
+      "hostname": "orders-db-01",
+      "owner": "Data Services",
+      "business_unit": "Online Business",
+      "criticality": "critical",
+      "tags": ["postgres", "pii", "orders"],
+      "ips": ["10.30.9.7"],
+      "description": "Order database containing customer and transaction records."
+    }
+  ]
+}

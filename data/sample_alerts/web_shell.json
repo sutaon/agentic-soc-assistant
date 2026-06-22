@@ -1,0 +1,15 @@
+{
+  "alert_id": "ALERT-20260622-002",
+  "title": "Possible web shell execution on web-portal-01",
+  "description": "EDR observed nginx spawning shell process after suspicious upload request.",
+  "severity_hint": "critical",
+  "source_ip": "185.199.109.11",
+  "destination_ip": "198.51.100.24",
+  "hostname": "web-portal-01",
+  "observed_at": "2026-06-22T10:36:10+08:00",
+  "raw": {
+    "rule": "web_process_spawn_shell",
+    "parent": "nginx",
+    "child": "sh"
+  }
+}
