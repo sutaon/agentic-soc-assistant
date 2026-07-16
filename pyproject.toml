@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentic-soc-assistant"
-version = "0.1.0"
+version = "0.2.0"
 description = "Agentic SOC assistant with LangGraph workflow, MCP tools, hybrid RAG, observability, and offline evaluation."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -16,6 +16,8 @@ dependencies = [
   "pydantic>=2.7.0",
   "pydantic-settings>=2.2.1",
   "typing-extensions>=4.10.0",
+  "fastapi>=0.115.0",
+  "uvicorn>=0.30.0",
 ]
 
 [project.optional-dependencies]
@@ -34,6 +36,7 @@ eval = [
   "ragas>=0.1.9",
 ]
 dev = [
+  "httpx2>=2.0.0",
   "pytest>=8.2.0",
   "ruff>=0.5.0",
 ]
@@ -43,6 +46,15 @@ agentic-soc = "agentic_soc.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+agentic_soc = [
+  "data/*.json",
+  "data/*.jsonl",
+  "data/sample_alerts/*.json",
+  "data/knowledge/*.md",
+  "data/eval/*.jsonl",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

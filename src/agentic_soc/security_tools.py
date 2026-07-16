@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import re
+import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +31,19 @@ STOPWORDS = {
 }
 
 TOKEN_PATTERN = re.compile(r"[a-z0-9_.:/-]+")
+MAX_QUERY_LENGTH = 4_096
+MAX_TOOL_RESULTS = 50
+
+
+def _validate_tool_input(query: str, limit: int) -> str:
+    query = query.strip()
+    if not query:
+        raise ValueError("query must not be empty")
+    if len(query) > MAX_QUERY_LENGTH:
+        raise ValueError(f"query must not exceed {MAX_QUERY_LENGTH} characters")
+    if not 1 <= limit <= MAX_TOOL_RESULTS:
+        raise ValueError(f"limit must be between 1 and {MAX_TOOL_RESULTS}")
+    return query
 
 
 def _tokens(text: str) -> set[str]:
@@ -76,12 +92,20 @@ class SecurityToolbox:
     knowledge: HybridRetriever
 
     @classmethod
-    def from_data_dir(cls, data_dir: Path) -> SecurityToolbox:
+    def from_data_dir(
+        cls,
+        data_dir: Path,
+        *,
+        retrieval_min_score: float = 0.10,
+        retrieval_relative_threshold: float = 0.35,
+    ) -> SecurityToolbox:
         assets = load_assets(data_dir / "assets.json")
         vulnerabilities = load_vulnerabilities(data_dir / "vulnerabilities.json")
         logs = load_logs(data_dir / "logs.jsonl")
         knowledge = HybridRetriever.from_evidence(
             load_evidence_docs(data_dir / "knowledge"),
+            min_score=retrieval_min_score,
+            relative_threshold=retrieval_relative_threshold,
         )
         return cls(
             data_dir=data_dir,
@@ -91,9 +115,22 @@ class SecurityToolbox:
             knowledge=knowledge,
         )
 
-    def query_assets(self, query: str, limit: int = 5) -> list[AssetRecord]:
+    def query_assets(
+        self,
+        query: str,
+        limit: int = 5,
+        *,
+        hostname: str | None = None,
+        ip: str | None = None,
+    ) -> list[AssetRecord]:
+        query = _validate_tool_input(query, limit)
+        candidates = self.assets
+        if hostname:
+            candidates = [item for item in candidates if item.hostname == hostname]
+        elif ip:
+            candidates = [item for item in candidates if ip in item.ips]
         return _top_n(
-            self.assets,
+            candidates,
             query,
             lambda item: normalize_text(
                 [
@@ -107,9 +144,19 @@ class SecurityToolbox:
             limit,
         )
 
-    def lookup_vulnerabilities(self, query: str, limit: int = 5) -> list[VulnerabilityRecord]:
+    def lookup_vulnerabilities(
+        self,
+        query: str,
+        limit: int = 5,
+        *,
+        hostname: str | None = None,
+    ) -> list[VulnerabilityRecord]:
+        query = _validate_tool_input(query, limit)
+        candidates = self.vulnerabilities
+        if hostname:
+            candidates = [item for item in candidates if hostname in item.affected_assets]
         return _top_n(
-            self.vulnerabilities,
+            candidates,
             query,
             lambda item: normalize_text(
                 [
@@ -123,40 +170,86 @@ class SecurityToolbox:
             limit,
         )
 
-    def search_logs(self, query: str, limit: int = 5) -> list[LogHit]:
+    def search_logs(
+        self,
+        query: str,
+        limit: int = 5,
+        *,
+        hostname: str | None = None,
+        source_ip: str | None = None,
+        username: str | None = None,
+        observed_at: datetime | None = None,
+        window: timedelta = timedelta(hours=1),
+    ) -> list[LogHit]:
+        query = _validate_tool_input(query, limit)
+        candidates = self.logs
+        if hostname:
+            candidates = [
+                item
+                for item in candidates
+                if item.fields.get("hostname") == hostname
+                or hostname.lower() in item.message.lower()
+            ]
+        if source_ip:
+            candidates = [
+                item
+                for item in candidates
+                if item.fields.get("source_ip") is None
+                or item.fields.get("source_ip") == source_ip
+            ]
+        if username:
+            candidates = [
+                item
+                for item in candidates
+                if item.fields.get("username") is None
+                or item.fields.get("username") == username
+            ]
+        if observed_at:
+            candidates = [
+                item
+                for item in candidates
+                if item.timestamp is not None and abs(item.timestamp - observed_at) <= window
+            ]
         return _top_n(
-            self.logs,
+            candidates,
             query,
             lambda item: normalize_text([item.source, item.message, str(item.fields)]),
             limit,
         )
 
     def search_sop(self, query: str, limit: int = 5) -> list[Evidence]:
+        query = _validate_tool_input(query, limit)
         return self.knowledge.search(query, limit=limit)
 
     def call_with_retry(
         self, tool_name: str, query: str, fn: Callable[[], list[Any]], max_retries: int
     ) -> tuple[list[Any], ToolObservation]:
+        if not 0 <= max_retries <= 10:
+            raise ValueError("max_retries must be between 0 and 10")
         attempts = 0
         last_error: str | None = None
+        execution_id = f"tool-{uuid.uuid4().hex}"
+        query_sha256 = hashlib.sha256(query.encode("utf-8")).hexdigest()
         while attempts <= max_retries:
             attempts += 1
             try:
                 result = fn()
                 return result, ToolObservation(
                     tool_name=tool_name,
+                    execution_id=execution_id,
                     ok=True,
                     attempts=attempts,
-                    query=query,
+                    query_sha256=query_sha256,
                     result_count=len(result),
                 )
             except Exception as exc:  # pragma: no cover - defensive
                 last_error = str(exc)
         return [], ToolObservation(
             tool_name=tool_name,
+            execution_id=execution_id,
             ok=False,
             attempts=attempts,
-            query=query,
+            query_sha256=query_sha256,
             result_count=0,
             error=last_error,
         )

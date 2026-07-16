@@ -1,12 +1,41 @@
 services:
+  agentic-soc:
+    build: .
+    image: agentic-soc-assistant:local
+    restart: unless-stopped
+    environment:
+      AGENTIC_SOC_REPORT_DIR: /app/reports
+      AGENTIC_SOC_API_HOST: 0.0.0.0
+      AGENTIC_SOC_API_PORT: 8000
+      AGENTIC_SOC_API_KEY: ${AGENTIC_SOC_API_KEY:-}
+      AGENTIC_SOC_REQUIRE_APPROVAL: ${AGENTIC_SOC_REQUIRE_APPROVAL:-true}
+      AGENTIC_SOC_MAX_TOOL_RETRIES: ${AGENTIC_SOC_MAX_TOOL_RETRIES:-2}
+      AGENTIC_SOC_RETRIEVAL_MIN_SCORE: ${AGENTIC_SOC_RETRIEVAL_MIN_SCORE:-0.10}
+      AGENTIC_SOC_RETRIEVAL_RELATIVE_THRESHOLD: ${AGENTIC_SOC_RETRIEVAL_RELATIVE_THRESHOLD:-0.35}
+      AGENTIC_SOC_REASONING_BACKEND: ${AGENTIC_SOC_REASONING_BACKEND:-rules}
+      AGENTIC_SOC_LLM_BASE_URL: ${AGENTIC_SOC_DOCKER_LLM_BASE_URL:-http://host.docker.internal:11434/v1}
+      AGENTIC_SOC_LLM_MODEL: ${AGENTIC_SOC_LLM_MODEL:-local-model}
+      AGENTIC_SOC_LLM_API_KEY: ${AGENTIC_SOC_LLM_API_KEY:-}
+      AGENTIC_SOC_LLM_TIMEOUT_SECONDS: ${AGENTIC_SOC_LLM_TIMEOUT_SECONDS:-30}
+      AGENTIC_SOC_OBSERVATION_BUFFER_SIZE: ${AGENTIC_SOC_OBSERVATION_BUFFER_SIZE:-1000}
+    volumes:
+      - soc-reports:/app/reports
+    ports:
+      - "127.0.0.1:${AGENTIC_SOC_API_PORT:-8000}:8000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    security_opt:
+      - no-new-privileges:true
+
   postgres:
     image: pgvector/pgvector:pg16
+    profiles: ["retrieval"]
     environment:
       POSTGRES_USER: soc
-      POSTGRES_PASSWORD: soc
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-soc-local-only}
       POSTGRES_DB: soc
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U soc -d soc"]
       interval: 10s
@@ -15,12 +44,13 @@ services:
 
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.14.0
+    profiles: ["retrieval"]
     environment:
       discovery.type: single-node
       xpack.security.enabled: "false"
       ES_JAVA_OPTS: "-Xms512m -Xmx512m"
     ports:
-      - "9200:9200"
+      - "127.0.0.1:9200:9200"
     healthcheck:
       test: ["CMD-SHELL", "curl -fsS http://localhost:9200 >/dev/null || exit 1"]
       interval: 15s
@@ -29,9 +59,13 @@ services:
 
   jaeger:
     image: jaegertracing/all-in-one:1.57
+    profiles: ["observability"]
     environment:
       COLLECTOR_OTLP_ENABLED: "true"
     ports:
-      - "16686:16686"
-      - "4317:4317"
-      - "4318:4318"
+      - "127.0.0.1:16686:16686"
+      - "127.0.0.1:4317:4317"
+      - "127.0.0.1:4318:4318"
+
+volumes:
+  soc-reports:

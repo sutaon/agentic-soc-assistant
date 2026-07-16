@@ -11,6 +11,8 @@ from pathlib import Path
 from ..schemas import Evidence
 
 TOKEN_PATTERN = re.compile(r"[A-Za-z0-9_.:/-]+|[\u4e00-\u9fff]{1,4}")
+SQL_IDENTIFIER_PATTERN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?$")
+ELASTICSEARCH_INDEX_PATTERN = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 
 
 def tokenize(text: str) -> list[str]:
@@ -80,6 +82,10 @@ class InMemoryChunkStore:
         return cls(chunks)
 
     def search(self, query: str, limit: int = 5) -> list[SearchResult]:
+        if not query.strip():
+            return []
+        if not 1 <= limit <= 50:
+            raise ValueError("limit must be between 1 and 50")
         query_tokens = tokenize(query)
         query_embedding = hash_embedding(query)
         results: list[SearchResult] = []
@@ -113,11 +119,15 @@ def lexical_match_score(query_tokens: Sequence[str], doc_tokens: Sequence[str]) 
 
 class PgVectorRetriever:
     def __init__(self, dsn: str, table: str, dimensions: int = 128):
+        if not SQL_IDENTIFIER_PATTERN.fullmatch(table):
+            raise ValueError("pgvector table must be a schema-qualified SQL identifier")
         self.dsn = dsn
         self.table = table
         self.dimensions = dimensions
 
     def search(self, query: str, limit: int = 5) -> list[dict]:
+        if not 1 <= limit <= 50:
+            raise ValueError("limit must be between 1 and 50")
         try:
             import psycopg
         except ImportError as exc:  # pragma: no cover - optional dependency
@@ -159,10 +169,14 @@ class PgVectorRetriever:
 
 class ElasticsearchRetriever:
     def __init__(self, url: str, index: str):
+        if not ELASTICSEARCH_INDEX_PATTERN.fullmatch(index):
+            raise ValueError("invalid Elasticsearch index name")
         self.url = url
         self.index = index
 
     def search(self, query: str, limit: int = 5) -> list[dict]:
+        if not 1 <= limit <= 50:
+            raise ValueError("limit must be between 1 and 50")
         try:
             from elasticsearch import Elasticsearch
         except ImportError as exc:  # pragma: no cover - optional dependency
@@ -203,10 +217,14 @@ class HybridRetriever:
         local_store: InMemoryChunkStore,
         pgvector: PgVectorRetriever | None = None,
         elasticsearch: ElasticsearchRetriever | None = None,
+        min_score: float = 0.10,
+        relative_threshold: float = 0.35,
     ) -> None:
         self.local_store = local_store
         self.pgvector = pgvector
         self.elasticsearch = elasticsearch
+        self.min_score = min_score
+        self.relative_threshold = relative_threshold
 
     @classmethod
     def from_evidence(
@@ -216,11 +234,15 @@ class HybridRetriever:
         pgvector: PgVectorRetriever | None = None,
         elasticsearch: ElasticsearchRetriever | None = None,
         dimensions: int = 128,
+        min_score: float = 0.10,
+        relative_threshold: float = 0.35,
     ) -> HybridRetriever:
         return cls(
             InMemoryChunkStore.from_evidence(evidence, dimensions=dimensions),
             pgvector,
             elasticsearch,
+            min_score,
+            relative_threshold,
         )
 
     def search(self, query: str, limit: int = 5) -> list[Evidence]:
@@ -264,12 +286,15 @@ class HybridRetriever:
                         semantic_score=float(row["score"]),
                     )
 
+        ranked = sorted(candidates.values(), key=lambda item: item.score, reverse=True)
+        if not ranked:
+            return []
+        threshold = max(self.min_score, ranked[0].score * self.relative_threshold)
         return [
             item.evidence.model_copy(update={"score": item.score})
-            for item in sorted(candidates.values(), key=lambda item: item.score, reverse=True)[
-                :limit
-            ]
-        ]
+            for item in ranked
+            if item.score >= threshold
+        ][:limit]
 
 
 def chunk_markdown_documents(paths: Iterable[Path]) -> list[Evidence]:

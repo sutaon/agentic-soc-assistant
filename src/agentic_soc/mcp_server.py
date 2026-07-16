@@ -8,29 +8,63 @@ from .config import get_settings
 from .security_tools import SecurityToolbox
 
 settings = get_settings()
-toolbox = SecurityToolbox.from_data_dir(settings.data_dir)
+toolbox = SecurityToolbox.from_data_dir(
+    settings.data_dir,
+    retrieval_min_score=settings.retrieval_min_score,
+    retrieval_relative_threshold=settings.retrieval_relative_threshold,
+)
 mcp = FastMCP("agentic-soc-assistant")
 
 
 @mcp.tool()
-def asset_query(query: str, limit: int = 5) -> list[dict[str, Any]]:
+def asset_query(
+    query: str,
+    limit: int = 5,
+    hostname: str | None = None,
+    ip: str | None = None,
+) -> list[dict[str, Any]]:
     """Query CMDB-like asset context."""
 
-    return [item.model_dump() for item in toolbox.query_assets(query, limit=limit)]
+    return [
+        item.model_dump()
+        for item in toolbox.query_assets(query, limit=limit, hostname=hostname, ip=ip)
+    ]
 
 
 @mcp.tool()
-def vulnerability_intel(query: str, limit: int = 5) -> list[dict[str, Any]]:
+def vulnerability_intel(
+    query: str,
+    limit: int = 5,
+    hostname: str | None = None,
+) -> list[dict[str, Any]]:
     """Query vulnerability intelligence."""
 
-    return [item.model_dump() for item in toolbox.lookup_vulnerabilities(query, limit=limit)]
+    return [
+        item.model_dump()
+        for item in toolbox.lookup_vulnerabilities(query, limit=limit, hostname=hostname)
+    ]
 
 
 @mcp.tool()
-def log_search(query: str, limit: int = 5) -> list[dict[str, Any]]:
+def log_search(
+    query: str,
+    limit: int = 5,
+    hostname: str | None = None,
+    source_ip: str | None = None,
+    username: str | None = None,
+) -> list[dict[str, Any]]:
     """Search SIEM-like logs."""
 
-    return [item.model_dump() for item in toolbox.search_logs(query, limit=limit)]
+    return [
+        item.model_dump()
+        for item in toolbox.search_logs(
+            query,
+            limit=limit,
+            hostname=hostname,
+            source_ip=source_ip,
+            username=username,
+        )
+    ]
 
 
 @mcp.tool()
