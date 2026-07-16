@@ -2,16 +2,14 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
-from pydantic import AliasChoices, Field
+from pydantic import AliasChoices, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 def default_data_dir() -> Path:
-    cwd_data = Path.cwd() / "data"
-    if cwd_data.exists():
-        return cwd_data
-    return Path(__file__).resolve().parents[2] / "data"
+    return Path(__file__).resolve().parent / "data"
 
 
 class Settings(BaseSettings):
@@ -19,9 +17,22 @@ class Settings(BaseSettings):
 
     data_dir: Path = Field(default_factory=default_data_dir)
     require_approval: bool = True
-    max_tool_retries: int = 2
+    max_tool_retries: int = Field(default=2, ge=0, le=10)
     report_dir: Path = Field(default_factory=lambda: Path.cwd() / "reports")
     default_vector_dimensions: int = 128
+    retrieval_min_score: float = Field(default=0.10, ge=0.0, le=1.0)
+    retrieval_relative_threshold: float = Field(default=0.35, ge=0.0, le=1.0)
+
+    reasoning_backend: Literal["rules", "openai-compatible"] = "rules"
+    llm_base_url: str = "http://localhost:11434/v1"
+    llm_model: str = "local-model"
+    llm_api_key: SecretStr | None = None
+    llm_timeout_seconds: float = Field(default=30.0, gt=0.0, le=300.0)
+
+    api_key: SecretStr | None = None
+    api_host: str = "127.0.0.1"
+    api_port: int = Field(default=8000, ge=1, le=65_535)
+    observation_buffer_size: int = Field(default=1_000, ge=1, le=100_000)
 
     otel_exporter_otlp_endpoint: str | None = Field(
         default=None,
@@ -50,13 +61,21 @@ class Settings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("AGENTIC_SOC_PGVECTOR_DSN", "PGVECTOR_DSN"),
     )
-    pgvector_table: str = "soc_knowledge_chunks"
+    pgvector_table: str = Field(
+        default="soc_knowledge_chunks",
+        validation_alias=AliasChoices("AGENTIC_SOC_PGVECTOR_TABLE", "PGVECTOR_TABLE"),
+    )
 
     elasticsearch_url: str | None = Field(
         default=None,
         validation_alias=AliasChoices("AGENTIC_SOC_ELASTICSEARCH_URL", "ELASTICSEARCH_URL"),
     )
-    elasticsearch_index: str = "soc-knowledge"
+    elasticsearch_index: str = Field(
+        default="soc-knowledge",
+        validation_alias=AliasChoices(
+            "AGENTIC_SOC_ELASTICSEARCH_INDEX", "ELASTICSEARCH_INDEX"
+        ),
+    )
 
 
 @lru_cache(maxsize=1)

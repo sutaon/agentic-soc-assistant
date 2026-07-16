@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -12,7 +13,8 @@ from .config import Settings
 class ObservationRuntime:
     tracer: Any | None = None
     langfuse_client: Any | None = None
-    attributes: dict[str, Any] = field(default_factory=dict)
+    max_events: int = 1_000
+    attributes: dict[str, deque[dict[str, Any]]] = field(default_factory=dict)
 
     @contextmanager
     def span(self, name: str, **attributes: Any) -> Iterator[None]:
@@ -27,7 +29,7 @@ class ObservationRuntime:
             yield
 
     def record(self, name: str, **payload: Any) -> None:
-        self.attributes.setdefault(name, []).append(payload)
+        self.attributes.setdefault(name, deque(maxlen=self.max_events)).append(payload)
         if self.langfuse_client is None:
             return
         try:  # pragma: no cover - optional dependency
@@ -71,4 +73,8 @@ def build_observability(settings: Settings) -> ObservationRuntime:
         except Exception:
             langfuse_client = None
 
-    return ObservationRuntime(tracer=tracer, langfuse_client=langfuse_client)
+    return ObservationRuntime(
+        tracer=tracer,
+        langfuse_client=langfuse_client,
+        max_events=settings.observation_buffer_size,
+    )
