@@ -50,3 +50,9 @@ def test_log_risk_score_and_retry_settings_are_bounded() -> None:
         LogHit(log_id="bad", source="test", message="bad", risk_score=101)
     with pytest.raises(ValidationError):
         Settings(max_tool_retries=-1)
+
+
+def test_blank_threat_intel_path_uses_packaged_snapshot() -> None:
+    settings = Settings(threat_intel_path="")
+
+    assert settings.threat_intel_path is None

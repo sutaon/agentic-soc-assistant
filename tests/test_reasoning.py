@@ -43,6 +43,7 @@ def test_rule_planner_selects_only_relevant_tools() -> None:
         "search_sop",
     ]
     assert "lookup_vulnerabilities" in {step.tool for step in web_plan.steps}
+    assert "lookup_threat_intel" in {step.tool for step in web_plan.steps}
 
 
 def test_evidence_gate_downgrades_unproven_confirmation() -> None:
@@ -60,7 +61,7 @@ def test_evidence_gate_downgrades_unproven_confirmation() -> None:
         severity="high",
         confidence=0.9,
         recommended_action="Reset password",
-        evidence_ids=["LOG_1", "MADE_UP"],
+        evidence_ids=["LOG_1", "LOG_1", "MADE_UP"],
         disposition="confirmed",
         alternative_hypothesis="A stale client caused the failures.",
         evidence_against_alternative=["LOG_1"],
@@ -112,6 +113,53 @@ def test_evidence_gate_rejects_unresolvable_execution_ids() -> None:
     assert review.findings[0].disposition == "inconclusive"
     assert review.findings[0].evidence_ids == []
     assert any("no resolvable tool execution ID" in item for item in review.violations)
+
+
+def test_sop_does_not_count_as_independent_factual_evidence() -> None:
+    evidence = [
+        Evidence(
+            evidence_id="LOG_FAILED_LOGIN",
+            source_type="log",
+            source_name="siem.auth",
+            title="Failed login",
+            excerpt="failed login",
+            metadata={
+                "tool_execution_id": "tool-logs",
+                "event_type": "failed_login",
+                "entity_correlation_keys": ["hostname"],
+            },
+        ),
+        Evidence(
+            evidence_id="SOP_CREDENTIAL",
+            source_type="sop",
+            source_name="credential-sop.md",
+            title="Credential SOP",
+            excerpt="Reset credentials after confirmation.",
+            metadata={"tool_execution_id": "tool-sop"},
+        ),
+    ]
+    finding = Finding(
+        issue_type="credential_stuffing",
+        summary="Credential attack",
+        severity="high",
+        confidence=0.9,
+        recommended_action="Reset password",
+        action_type="reset_credentials",
+        action_risk="high",
+        evidence_ids=[item.evidence_id for item in evidence],
+        disposition="confirmed",
+        alternative_hypothesis="A user mistyped a password.",
+        evidence_against_alternative=["LOG_FAILED_LOGIN"],
+    )
+    observations = [
+        ToolObservation(tool_name="search_logs", execution_id="tool-logs", ok=True),
+        ToolObservation(tool_name="search_sop", execution_id="tool-sop", ok=True),
+    ]
+
+    review = EvidenceGate().review([finding], evidence, observations)
+
+    assert review.findings[0].disposition == "inconclusive"
+    assert any("guidance documents do not count" in item for item in review.violations)
 
 
 def test_evidence_gate_fails_closed_on_empty_findings() -> None:

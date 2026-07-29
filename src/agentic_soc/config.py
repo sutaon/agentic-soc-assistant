@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field, SecretStr
+from pydantic import AliasChoices, Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="AGENTIC_SOC_", env_file=".env", extra="ignore")
 
     data_dir: Path = Field(default_factory=default_data_dir)
+    threat_intel_path: Path | None = None
+    threat_intel_max_age_days: int = Field(default=14, ge=1, le=365)
     require_approval: bool = True
     max_tool_retries: int = Field(default=2, ge=0, le=10)
     report_dir: Path = Field(default_factory=lambda: Path.cwd() / "reports")
@@ -76,6 +78,13 @@ class Settings(BaseSettings):
             "AGENTIC_SOC_ELASTICSEARCH_INDEX", "ELASTICSEARCH_INDEX"
         ),
     )
+
+    @field_validator("threat_intel_path", mode="before")
+    @classmethod
+    def empty_threat_intel_path_uses_default(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
 
 
 @lru_cache(maxsize=1)

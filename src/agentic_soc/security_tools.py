@@ -9,9 +9,23 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .data_access import load_assets, load_logs, load_vulnerabilities, normalize_text
+from .data_access import (
+    load_assets,
+    load_logs,
+    load_threat_intel,
+    load_vulnerabilities,
+    normalize_text,
+)
 from .rag import HybridRetriever
-from .schemas import AssetRecord, Evidence, LogHit, ToolObservation, VulnerabilityRecord
+from .schemas import (
+    AssetRecord,
+    Evidence,
+    LogHit,
+    ThreatIntelRecord,
+    ThreatIntelSnapshot,
+    ToolObservation,
+    VulnerabilityRecord,
+)
 
 STOPWORDS = {
     "a",
@@ -31,6 +45,7 @@ STOPWORDS = {
 }
 
 TOKEN_PATTERN = re.compile(r"[a-z0-9_.:/-]+")
+CVE_ID_PATTERN = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.IGNORECASE)
 MAX_QUERY_LENGTH = 4_096
 MAX_TOOL_RESULTS = 50
 
@@ -55,6 +70,10 @@ def _tokens(text: str) -> set[str]:
             if len(part) > 2 and part not in STOPWORDS:
                 tokens.add(part)
     return tokens
+
+
+def _cve_ids(text: str) -> set[str]:
+    return {match.group(0).upper() for match in CVE_ID_PATTERN.finditer(text)}
 
 
 def _score_match(text: str, query: str) -> float:
@@ -88,6 +107,7 @@ class SecurityToolbox:
     data_dir: Path
     assets: list[AssetRecord]
     vulnerabilities: list[VulnerabilityRecord]
+    threat_intel_snapshot: ThreatIntelSnapshot | None
     logs: list[LogHit]
     knowledge: HybridRetriever
 
@@ -98,9 +118,16 @@ class SecurityToolbox:
         *,
         retrieval_min_score: float = 0.10,
         retrieval_relative_threshold: float = 0.35,
+        threat_intel_path: Path | None = None,
     ) -> SecurityToolbox:
         assets = load_assets(data_dir / "assets.json")
         vulnerabilities = load_vulnerabilities(data_dir / "vulnerabilities.json")
+        resolved_threat_intel_path = threat_intel_path or data_dir / "threat_intel.json"
+        threat_intel_snapshot = (
+            load_threat_intel(resolved_threat_intel_path)
+            if resolved_threat_intel_path.exists()
+            else None
+        )
         logs = load_logs(data_dir / "logs.jsonl")
         knowledge = HybridRetriever.from_evidence(
             load_evidence_docs(data_dir / "knowledge"),
@@ -111,6 +138,7 @@ class SecurityToolbox:
             data_dir=data_dir,
             assets=assets,
             vulnerabilities=vulnerabilities,
+            threat_intel_snapshot=threat_intel_snapshot,
             logs=logs,
             knowledge=knowledge,
         )
@@ -153,6 +181,9 @@ class SecurityToolbox:
     ) -> list[VulnerabilityRecord]:
         query = _validate_tool_input(query, limit)
         candidates = self.vulnerabilities
+        requested_cves = _cve_ids(query)
+        if requested_cves:
+            candidates = [item for item in candidates if item.cve_id.upper() in requested_cves]
         if hostname:
             candidates = [item for item in candidates if hostname in item.affected_assets]
         return _top_n(
@@ -165,6 +196,35 @@ class SecurityToolbox:
                     item.summary,
                     item.mitigation,
                     " ".join(item.affected_assets),
+                ]
+            ),
+            limit,
+        )
+
+    def lookup_threat_intel(
+        self,
+        query: str,
+        limit: int = 5,
+    ) -> list[ThreatIntelRecord]:
+        query = _validate_tool_input(query, limit)
+        if self.threat_intel_snapshot is None:
+            return []
+        candidates = self.threat_intel_snapshot.records
+        requested_cves = _cve_ids(query)
+        if requested_cves:
+            candidates = [item for item in candidates if item.cve_id.upper() in requested_cves]
+        return _top_n(
+            candidates,
+            query,
+            lambda item: normalize_text(
+                [
+                    item.cve_id,
+                    item.vendor_project,
+                    item.product,
+                    item.vulnerability_name,
+                    item.short_description,
+                    item.required_action,
+                    item.known_ransomware_campaign_use,
                 ]
             ),
             limit,

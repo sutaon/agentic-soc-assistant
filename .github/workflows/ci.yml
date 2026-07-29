@@ -29,6 +29,11 @@ jobs:
         run: pytest
       - name: Offline evaluation gate
         run: agentic-soc eval --fail-on-regression
+      - name: Public-intelligence scenario gate
+        run: >-
+          agentic-soc eval
+          --dataset src/agentic_soc/data/eval/real_world_cases.jsonl
+          --fail-on-regression
 
   container:
     runs-on: ubuntu-latest

@@ -1,0 +1,12 @@
+{
+  "alert_id": "REALWORLD-KEV-ONLY-001",
+  "title": "Unverified Log4Shell report for unknown asset",
+  "description": "An external report referenced CVE-2021-44228, but the hostname is absent from CMDB and no local telemetry is available.",
+  "severity_hint": "high",
+  "hostname": "citizen-portal-99",
+  "observed_at": "2026-07-28T18:00:00+08:00",
+  "raw": {
+    "cve_id": "CVE-2021-44228",
+    "source": "unverified-external-report"
+  }
+}

@@ -4,15 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "agentic-soc-assistant"
-version = "0.2.0"
+version = "0.3.0"
 description = "Agentic SOC assistant with LangGraph workflow, MCP tools, hybrid RAG, observability, and offline evaluation."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = "MIT"
 authors = [{ name = "sutaon" }]
 dependencies = [
   "langgraph>=0.2.0",
-  "mcp>=1.0.0",
+  "mcp>=1.0.0,<2.0.0",
   "pydantic>=2.7.0",
   "pydantic-settings>=2.2.1",
   "typing-extensions>=4.10.0",

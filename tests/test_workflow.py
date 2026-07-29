@@ -76,6 +76,35 @@ def test_workflow_does_not_confirm_cross_asset_web_shell_evidence(tmp_path: Path
     web_findings = [item for item in report.findings if item.issue_type == "possible_web_shell"]
     assert web_findings
     assert web_findings[0].disposition == "inconclusive"
-    assert report.status == "pending_approval"
-    assert report.approval_required is True
+    assert report.status == "review_required"
+    assert report.approval_required is False
     assert not any(item.evidence_id.startswith("LOG_LOG_WEB") for item in report.evidence)
+
+
+def test_single_failed_login_is_not_confirmed_as_credential_stuffing(tmp_path: Path) -> None:
+    settings = Settings(data_dir=DATA_DIR, require_approval=False, report_dir=tmp_path)
+    system = AgenticSOCSystem.create(settings)
+
+    report = system.triage_from_path(DATA_DIR / "sample_alerts" / "single_failed_login.json")
+
+    assert report.status == "review_required"
+    assert [item.issue_type for item in report.findings] == ["needs_more_evidence"]
+    assert report.findings[0].disposition == "inconclusive"
+
+
+def test_cisa_moveit_case_correlates_telemetry_and_kev(tmp_path: Path) -> None:
+    settings = Settings(data_dir=DATA_DIR, require_approval=True, report_dir=tmp_path)
+    system = AgenticSOCSystem.create(settings)
+
+    report = system.triage_from_path(DATA_DIR / "sample_alerts" / "cisa_moveit.json")
+
+    dispositions = {item.issue_type: item.disposition for item in report.findings}
+    assert dispositions == {
+        "possible_web_shell": "confirmed",
+        "vulnerability_exposure": "confirmed",
+    }
+    kev = next(item for item in report.evidence if item.evidence_id == "KEV_CVE_2023_34362")
+    assert kev.metadata["source_url"].startswith("https://www.cisa.gov/")
+    assert len(kev.metadata["content_sha256"]) == 64
+    assert report.metrics["threat_intel_provenance_validity"] == 1.0
+    assert report.metrics["grounded_confirmed_rate"] == 1.0

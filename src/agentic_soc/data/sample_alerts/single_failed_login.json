@@ -1,0 +1,15 @@
+{
+  "alert_id": "REALWORLD-BENIGN-LOGIN-001",
+  "title": "Single failed login on auth-gateway",
+  "description": "One failed login was recorded for bob with no MFA failure, success-after-failure, or burst pattern.",
+  "severity_hint": "low",
+  "source_ip": "192.0.2.44",
+  "destination_ip": "203.0.113.10",
+  "hostname": "auth-gateway",
+  "username": "bob",
+  "observed_at": "2026-07-28T13:00:05+08:00",
+  "raw": {
+    "rule": "failed_login",
+    "failed_count": 1
+  }
+}

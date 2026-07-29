@@ -30,7 +30,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     alert_source.add_argument(
         "--sample",
-        choices=("credential_stuffing", "web_shell"),
+        choices=(
+            "credential_stuffing",
+            "web_shell",
+            "cisa_moveit",
+            "panos_kev_exposure",
+            "kev_only_unknown_asset",
+            "single_failed_login",
+        ),
         default="credential_stuffing",
     )
     demo.add_argument("--auto-approve", action="store_true")
@@ -45,6 +52,23 @@ def build_parser() -> argparse.ArgumentParser:
     eval_cmd.add_argument(
         "--dataset", type=Path, default=get_settings().data_dir / "eval" / "triage_cases.jsonl"
     )
+
+    sync_intel = subparsers.add_parser(
+        "sync-intel",
+        help="Fetch an auditable CISA KEV snapshot for offline triage",
+    )
+    sync_intel.add_argument(
+        "--output",
+        type=Path,
+        default=Path.cwd() / "threat-intel" / "cisa-kev.json",
+    )
+    sync_intel.add_argument(
+        "--cve",
+        action="append",
+        default=[],
+        help="Limit the snapshot to a CVE ID; repeat for multiple IDs",
+    )
+    sync_intel.add_argument("--timeout-seconds", type=float, default=20.0)
     eval_cmd.add_argument(
         "--fail-on-regression",
         action="store_true",
@@ -90,6 +114,34 @@ def cmd_eval(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_sync_intel(args: argparse.Namespace) -> int:
+    from .threat_intel import sync_cisa_kev
+
+    try:
+        snapshot = sync_cisa_kev(
+            args.output,
+            args.cve or None,
+            timeout_seconds=args.timeout_seconds,
+        )
+    except (RuntimeError, ValueError) as exc:
+        print(f"sync-intel failed: {exc}", file=sys.stderr)
+        return 1
+    result = {
+        "output": str(args.output.resolve()),
+        "source": snapshot.source_name,
+        "source_url": snapshot.source_url,
+        "catalog_version": snapshot.catalog_version,
+        "catalog_released_at": snapshot.catalog_released_at,
+        "fetched_at": snapshot.fetched_at,
+        "content_sha256": snapshot.content_sha256,
+        "record_count": len(snapshot.records),
+        "cve_ids": [record.cve_id for record in snapshot.records],
+        "missing_cve_ids": snapshot.missing_cve_ids,
+    }
+    print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
+    return 2 if snapshot.missing_cve_ids else 0
+
+
 def main() -> int:
     configure_utf8_output()
     parser = build_parser()
@@ -102,6 +154,8 @@ def main() -> int:
         return cmd_serve_api(args)
     if args.command == "eval":
         return cmd_eval(args)
+    if args.command == "sync-intel":
+        return cmd_sync_intel(args)
     return 1
 
 
