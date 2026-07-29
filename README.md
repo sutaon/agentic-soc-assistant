@@ -1,19 +1,20 @@
 # Agentic SOC Assistant
 
-面向 SOC 告警研判场景的 Agentic Workflow 样板项目。项目使用 LangGraph 编排告警分析流程，通过 MCP 暴露资产查询、漏洞情报、日志检索和 SOP 检索工具，并基于 RAG 证据检索生成带引用的研判报告。
+面向政府服务平台、企业与 SOC 告警研判场景的 Agentic Workflow 样板项目。项目使用 LangGraph 编排告警分析流程，通过 MCP 暴露资产、漏洞、CISA KEV、日志和 SOP 检索工具，并基于 RAG 证据检索生成带引用的研判报告。当前版本为 `0.3.0`。
 
 这个仓库的重点不是做一个只停留在对话层的聊天机器人，而是把安全运营中常见的告警 triage 流程拆成可测试、可替换、可接入真实系统的工程模块。
 
 ## 项目定位
 
 - 告警研判流程：告警标准化、受限工具规划、上下文收集、证据审查、审批门禁、报告生成。
-- SOC 工具接入：通过 MCP Server 暴露 `asset_query`、`vulnerability_intel`、`log_search`、`sop_search` 四类工具。
+- SOC 工具接入：通过 MCP Server 暴露资产查询、漏洞清单、CISA KEV、日志检索和 SOP 检索五类只读工具。
+- 公开情报同步：通过 `sync-intel` 从 CISA 官方 HTTPS 源生成带目录版本、抓取时间和完整源文件 SHA-256 的离线快照，研判阶段不临时联网。
 - 本地模型接入：可选 Ollama/vLLM 等 OpenAI-compatible endpoint，结构化输出非法或服务失败时显式降级到规则引擎。
-- 证据约束：结论绑定 Evidence ID 与 Tool Execution ID；确认结论至少需要两类独立来源和良性替代假设。
+- 证据约束：结论绑定 Evidence ID 与 Tool Execution ID；SOP 仅用于处置指导，不作为攻击事实证据，确认结论要求实体关联的事实来源、良性替代假设和反证。
 - 人工审批机制：对涉及隔离主机等高风险处置动作保留人工审批门槛。
-- 离线评测：检查检索召回、工具选择 precision/recall、动作关键词、结论状态/最低置信度、引用有效性和违规数，并支持 CI 阈值失败。
+- 离线评测：基础回归集与公开情报场景集分别检查检索、工具选择、结论状态、引用、情报来源完整性和 grounding 违规，并支持 CI 阈值失败。
 - 自部署入口：同时提供 CLI、MCP stdio 和带可选 API Key 的 FastAPI REST API，以及非 root Docker 镜像。
-- 生产化扩展：当前默认使用本地样例数据，真实落地时可替换为 CMDB、SIEM、EDR、漏洞情报和 SOAR 系统。
+- 生产化扩展：当前资产与遥测仍为脱敏合成数据，CISA KEV 快照来自真实公开网络数据；生产落地时需替换为实际 CMDB、SIEM、EDR 和 SOAR 连接器。
 
 ## 架构流程
 
@@ -37,6 +38,7 @@ Markdown / JSON report with evidence references
 FastAPI                       MCP Server
   |-- GET /health               |-- asset_query
   |-- POST /v1/triage           |-- vulnerability_intel
+                                |-- known_exploited_vulnerability
                                 |-- log_search
                                 |-- sop_search
 
@@ -54,9 +56,10 @@ Observability
 ## 当前能力
 
 - 支持从样例告警中生成结构化研判结论，包括 `credential_stuffing`、`possible_web_shell`、`vulnerability_exposure`、`needs_more_evidence` 等类型。
-- 支持规则规划器与 OpenAI-compatible 本地模型规划器，只允许调用四个预注册只读工具；未知工具会被 Schema 拒绝。
-- 支持按资产、漏洞、日志和 SOP 收集上下文，并记录工具执行 ID、成功状态、重试次数、结果数量和脱敏后的查询指纹。
-- 通过 `EvidenceGate` 验证引用、独立证据来源和替代假设；门禁异常或伪造引用会进入 `review_required` / `pending_approval`，不会静默放行。
+- 支持规则规划器与 OpenAI-compatible 本地模型规划器，只允许调用五个预注册只读工具；未知工具会被 Schema 拒绝。
+- 支持按资产、漏洞、CISA KEV、日志和 SOP 收集上下文，并记录工具执行 ID、成功状态、重试次数、结果数量和脱敏后的查询指纹。
+- 通过 `EvidenceGate` 验证引用、事实来源、实体关联、事件类型和替代假设；门禁异常或伪造引用会进入 `review_required` / `pending_approval`，不会静默放行。
+- 凭证攻击需达到失败量阈值并具备至少两类认证事件；WebShell 确认需跨日志来源与事件类型关联，单次登录失败和只有 KEV 的未知资产会保留为 `needs_more_evidence`。
 - 自由文本动作不会直接进入审批逻辑；`action_type` 与 `action_risk` 必须符合场景 allowlist，报告动作由代码策略规范化。
 - 研判结论附带 MITRE ATT&CK Technique ID，报告同时保留调查计划、推理后端和显式降级原因。
 - 支持生成 Markdown 与 JSON 两种报告，报告默认写入 `reports/`。
@@ -84,6 +87,16 @@ agentic-soc run-demo --auto-approve
 
 ```powershell
 agentic-soc run-demo --sample web_shell
+```
+
+同步当前 CISA KEV 公开情报，并运行基于官方公告的 MOVEit 场景：
+
+```powershell
+agentic-soc sync-intel --output threat-intel/cisa-kev.json `
+  --cve CVE-2021-44228 --cve CVE-2022-22965 `
+  --cve CVE-2023-34362 --cve CVE-2024-3400
+$env:AGENTIC_SOC_THREAT_INTEL_PATH = "threat-intel/cisa-kev.json"
+agentic-soc run-demo --sample cisa_moveit
 ```
 
 启动 MCP Server：
@@ -120,6 +133,7 @@ Invoke-RestMethod http://127.0.0.1:8000/v1/triage `
 
 ```powershell
 agentic-soc eval --fail-on-regression
+agentic-soc eval --dataset src/agentic_soc/data/eval/real_world_cases.jsonl --fail-on-regression
 ```
 
 构建并启动应用容器：
@@ -149,10 +163,11 @@ agentic-soc run-demo --auto-approve
 ## CLI 命令
 
 ```text
-agentic-soc run-demo [--sample credential_stuffing|web_shell | --alert PATH] [--auto-approve]
+agentic-soc run-demo [--sample SAMPLE | --alert PATH] [--auto-approve]
 agentic-soc serve-mcp
 agentic-soc serve-api [--host HOST] [--port PORT]
 agentic-soc eval [--dataset PATH] [--fail-on-regression]
+agentic-soc sync-intel [--output PATH] [--cve CVE_ID] [--timeout-seconds N]
 ```
 
 说明：
@@ -161,7 +176,8 @@ agentic-soc eval [--dataset PATH] [--fail-on-regression]
 - `--auto-approve` 会关闭高风险动作的人工审批门禁，适合本地演示。
 - `serve-mcp` 会暴露本项目的 SOC 工具，供 MCP Client 或 Agent 调用。
 - `serve-api` 会启动 FastAPI；设置 `AGENTIC_SOC_API_KEY` 后，`POST /v1/triage` 要求 `X-API-Key`。
-- `eval` 会输出十项离线指标；`--fail-on-regression` 在指标低于最低阈值或超过违规上限时返回非零退出码。
+- `eval` 会输出检索、工具、结论、状态、引用和情报来源等指标；`--fail-on-regression` 在指标低于阈值或超过违规上限时返回非零退出码。
+- `sync-intel` 只访问固定的 CISA HTTPS 域名，限制响应大小与超时，并将网络数据转换为可复现的离线快照。
 
 ## 目录结构
 
@@ -176,6 +192,7 @@ src/agentic_soc/
   schemas.py         告警、证据、研判结论、报告等数据模型
   config.py          环境变量与运行配置
   observability.py   OpenTelemetry / Langfuse 接入点
+  threat_intel.py    CISA KEV 安全同步、校验与快照生成
   rag/
     retriever.py     混合检索与 pgvector / Elasticsearch 适配点
   eval/
@@ -183,6 +200,7 @@ src/agentic_soc/
   data/              随 wheel 分发的离线样例数据
     assets.json
     vulnerabilities.json
+    threat_intel.json  真实 CISA KEV 精简快照及来源元数据
     logs.jsonl
     sample_alerts/
     knowledge/       SOP 知识库样例
@@ -206,6 +224,8 @@ tests/
 | 配置项 | 作用 |
 | --- | --- |
 | `AGENTIC_SOC_DATA_DIR` | 指定资产、日志、漏洞和知识库数据目录 |
+| `AGENTIC_SOC_THREAT_INTEL_PATH` | 指定 `sync-intel` 生成的 CISA KEV 快照；未设置时使用随包快照 |
+| `AGENTIC_SOC_THREAT_INTEL_MAX_AGE_DAYS` | 超过该天数时将情报证据标记为 stale |
 | `AGENTIC_SOC_REPORT_DIR` | 指定报告输出目录 |
 | `AGENTIC_SOC_REQUIRE_APPROVAL` | 是否对高风险处置动作启用审批 |
 | `AGENTIC_SOC_MAX_TOOL_RETRIES` | 工具调用失败后的最大重试次数 |
@@ -225,6 +245,13 @@ tests/
 参考配置见 `.env.example`。
 
 Compose 会显式透传 API、审批、重试、检索阈值、本地模型和观测缓冲配置；容器访问宿主机模型时使用 `AGENTIC_SOC_DOCKER_LLM_BASE_URL`。pgvector、Elasticsearch、OpenTelemetry 和 Langfuse 仍是可选适配入口，基础镜像不会因启动 profile 而自动启用它们。
+
+## 真实网络数据验证（2026-07-29）
+
+- 从 CISA KEV 官方 JSON 获取目录版本 `2026.07.27`，完整源文件 SHA-256 为 `e0326281b91c4f9a5be6bc01b0d0edbbfa933643bc96e5382cd1081b16d8170a`，精简保留本项目涉及的四个 CVE。
+- 使用 CISA `AA23-158A` 中公开的 `human2.aspx`、`X-siLock-Comment` 防御性指标构造 MOVEit 脱敏遥测，并通过 NVD 核对 CVSS、产品条件和漏洞描述。
+- 四案例公开情报场景集覆盖 MOVEit WebShell 关联、PAN-OS 已知利用漏洞暴露、KEV 命中但无本地资产证据、单次登录失败拒绝过度确认；参考运行中所有阈值指标通过且 grounding violation 为 `0`。
+- 以上结果只证明当前四个固定场景的可复现行为，不代表生产告警准确率。数据来源、逐案例结果和剩余短板见 [真实数据验证报告](docs/real-world-validation.md)。
 
 ## 开源调研与取舍（2026-07-15）
 
@@ -259,14 +286,15 @@ ruff check .
 pytest
 agentic-soc run-demo --auto-approve
 agentic-soc eval --fail-on-regression
+agentic-soc eval --dataset src/agentic_soc/data/eval/real_world_cases.jsonl --fail-on-regression
 docker build -t agentic-soc-assistant:local .
 ```
 
-CI 在 Python 3.11/3.12 上执行 Ruff、测试和离线评测阈值，并通过 Docker Compose 启动非 root 应用容器完成健康检查。
+CI 在 Python 3.11/3.12 上执行 Ruff、测试、基础回归集和公开情报场景集阈值，并通过 Docker Compose 启动非 root 应用容器完成健康检查。
 
 ## 安全说明
 
-- 仓库中的资产、日志、漏洞和告警均为样例数据，不包含真实客户信息。
+- 仓库中的 CISA KEV 字段来自公开网络数据；资产、告警和日志为脱敏合成数据，不包含真实客户信息，也未对任何真实目标发起探测。
 - 不要把真实告警 Payload、内网 IP、账号、Token、Cookie、工单截图或客户名称提交到公开仓库。
 - 工具观测默认只保留查询 SHA-256，不在报告或 trace 中写入完整查询。
 - CLI 与 Compose 的宿主机端口默认绑定 `127.0.0.1`；镜像内部监听 `0.0.0.0`。直接运行镜像或对外发布时必须设置 API Key，并在网关补 TLS、身份认证、限流和租户授权。

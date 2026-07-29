@@ -6,9 +6,9 @@
       "owner": "Identity Platform Team",
       "business_unit": "Corporate IT",
       "criticality": "high",
-      "tags": ["identity", "mfa", "internet-facing"],
+      "tags": ["identity", "mfa", "internet-facing", "palo-alto", "pan-os", "globalprotect"],
       "ips": ["10.20.1.10", "203.0.113.10"],
-      "description": "Central authentication gateway for VPN and SSO traffic."
+      "description": "Palo Alto PAN-OS GlobalProtect gateway for VPN and SSO traffic."
     },
     {
       "asset_id": "asset-web-014",
@@ -16,9 +16,19 @@
       "owner": "Customer Platform Team",
       "business_unit": "Online Business",
       "criticality": "critical",
-      "tags": ["web", "nginx", "internet-facing", "payment"],
+      "tags": ["web", "nginx", "internet-facing", "moveit-transfer", "managed-file-transfer"],
       "ips": ["10.30.5.14", "198.51.100.24"],
-      "description": "Public web portal handling customer sessions and payment callbacks."
+      "description": "Public MOVEit Transfer portal published behind an nginx reverse proxy."
+    },
+    {
+      "asset_id": "asset-citizen-api-021",
+      "hostname": "citizen-api-01",
+      "owner": "Digital Government Platform Team",
+      "business_unit": "Citizen Services",
+      "criticality": "critical",
+      "tags": ["java", "spring-framework", "tomcat", "war", "internet-facing"],
+      "ips": ["10.30.6.21", "198.51.100.31"],
+      "description": "Citizen service API deployed as a Spring MVC WAR on Tomcat."
     },
     {
       "asset_id": "asset-db-007",

@@ -12,6 +12,7 @@ toolbox = SecurityToolbox.from_data_dir(
     settings.data_dir,
     retrieval_min_score=settings.retrieval_min_score,
     retrieval_relative_threshold=settings.retrieval_relative_threshold,
+    threat_intel_path=settings.threat_intel_path,
 )
 mcp = FastMCP("agentic-soc-assistant")
 
@@ -43,6 +44,16 @@ def vulnerability_intel(
         item.model_dump()
         for item in toolbox.lookup_vulnerabilities(query, limit=limit, hostname=hostname)
     ]
+
+
+@mcp.tool()
+def known_exploited_vulnerability(
+    query: str,
+    limit: int = 5,
+) -> list[dict[str, Any]]:
+    """Query the locally cached CISA KEV snapshot with source provenance."""
+
+    return [item.model_dump() for item in toolbox.lookup_threat_intel(query, limit=limit)]
 
 
 @mcp.tool()

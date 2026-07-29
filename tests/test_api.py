@@ -31,19 +31,23 @@ def test_health_endpoint(tmp_path: Path) -> None:
     assert response.json()["status"] == "ok"
     assert response.json()["service"] == "agentic-soc-assistant"
     assert response.json()["reasoning_backend"] == "rules"
+    assert response.json()["threat_intel"]["source"] == "CISA KEV"
+    assert response.json()["threat_intel"]["record_count"] == 4
+    assert response.json()["threat_intel"]["stale"] is False
 
 
-def test_triage_endpoint_fails_closed_without_independent_evidence(tmp_path: Path) -> None:
+def test_triage_endpoint_abstains_without_entity_correlated_evidence(tmp_path: Path) -> None:
     with TestClient(create_app(_settings(tmp_path))) as client:
         response = client.post("/v1/triage", json=_alert_payload())
 
     assert response.status_code == 200
     body = response.json()
     assert body["alert_id"] == "api-alert-001"
-    assert body["status"] == "pending_approval"
-    assert body["approval_required"] is True
-    assert body["reasoning"]["grounding_violations"]
+    assert body["status"] == "review_required"
+    assert body["approval_required"] is False
+    assert body["reasoning"]["grounding_violations"] == []
     assert body["findings"]
+    assert body["findings"][0]["issue_type"] == "needs_more_evidence"
     assert len(list(tmp_path.glob("api-alert-001-*.json"))) == 1
 
 

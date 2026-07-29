@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from typing import Annotated, Any
 
@@ -50,12 +51,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
 
     @app.get("/health")
-    def health() -> dict[str, str]:
+    def health() -> dict[str, Any]:
+        snapshot = app.state.system.toolbox.threat_intel_snapshot
+        threat_intel_age_days = (
+            max(0.0, (datetime.now(UTC) - snapshot.fetched_at).total_seconds() / 86_400)
+            if snapshot
+            else None
+        )
         return {
             "status": "ok",
             "service": "agentic-soc-assistant",
             "version": PACKAGE_VERSION,
             "reasoning_backend": resolved_settings.reasoning_backend,
+            "threat_intel": {
+                "source": snapshot.source_name if snapshot else None,
+                "catalog_version": snapshot.catalog_version if snapshot else None,
+                "record_count": len(snapshot.records) if snapshot else 0,
+                "fetched_at": snapshot.fetched_at.isoformat() if snapshot else None,
+                "age_days": round(threat_intel_age_days, 3)
+                if threat_intel_age_days is not None
+                else None,
+                "stale": (
+                    threat_intel_age_days > resolved_settings.threat_intel_max_age_days
+                    if threat_intel_age_days is not None
+                    else None
+                ),
+            },
         }
 
     @app.post(

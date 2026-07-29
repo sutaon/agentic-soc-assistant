@@ -20,6 +20,8 @@ class EvaluationCase:
     expected_finding_types: list[str]
     expected_dispositions: dict[str, str]
     minimum_confidence: dict[str, float]
+    expected_report_status: str | None
+    source_urls: list[str]
 
 
 @dataclass(slots=True)
@@ -34,7 +36,10 @@ class EvaluationResult:
     citation_validity: float
     finding_recall: float
     finding_precision: float
+    report_status_accuracy: float
+    threat_intel_provenance_validity: float
     grounding_violation_count: float
+    source_urls: list[str]
 
 
 class OfflineEvaluator:
@@ -67,6 +72,8 @@ class OfflineEvaluator:
                     expected_finding_types=expected_finding_types,
                     expected_dispositions=expected_dispositions,
                     minimum_confidence=minimum_confidence,
+                    expected_report_status=payload.get("expected_report_status"),
+                    source_urls=payload.get("source_urls", []),
                 )
             )
         return cases
@@ -118,7 +125,17 @@ class OfflineEvaluator:
             citation_validity=self._citation_validity(case, report),
             finding_recall=self._finding_recall(case, report),
             finding_precision=self._finding_precision(case, report),
+            report_status_accuracy=(
+                1.0
+                if case.expected_report_status is None
+                or report.status == case.expected_report_status
+                else 0.0
+            ),
+            threat_intel_provenance_validity=report.metrics.get(
+                "threat_intel_provenance_validity", 0.0
+            ),
             grounding_violation_count=report.metrics.get("grounding_violation_count", 0.0),
+            source_urls=case.source_urls,
         )
 
     def evaluate(self) -> dict[str, Any]:
@@ -154,6 +171,14 @@ class OfflineEvaluator:
             "finding_precision": mean(item.finding_precision for item in results)
             if results
             else 0.0,
+            "report_status_accuracy": mean(item.report_status_accuracy for item in results)
+            if results
+            else 0.0,
+            "threat_intel_provenance_validity": mean(
+                item.threat_intel_provenance_validity for item in results
+            )
+            if results
+            else 0.0,
             "grounding_violation_count": sum(
                 item.grounding_violation_count for item in results
             ),
@@ -168,6 +193,8 @@ class OfflineEvaluator:
             "citation_validity": 1.0,
             "finding_recall": 1.0,
             "finding_precision": 1.0,
+            "report_status_accuracy": 1.0,
+            "threat_intel_provenance_validity": 1.0,
         }
         maximums = {"grounding_violation_count": 0.0}
         return {

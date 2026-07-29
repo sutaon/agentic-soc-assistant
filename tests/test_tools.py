@@ -20,6 +20,19 @@ def test_toolbox_queries_asset_and_logs() -> None:
     assert vulns[0].cve_id == "CVE-2024-3400"
 
 
+def test_toolbox_uses_exact_cve_matching_and_cached_kev() -> None:
+    toolbox = SecurityToolbox.from_data_dir(DATA_DIR)
+
+    kev = toolbox.lookup_threat_intel("investigate CVE-2024-3400 on the gateway")
+    unrelated_local = toolbox.lookup_vulnerabilities(
+        "investigate CVE-2021-44228",
+        hostname="citizen-portal-99",
+    )
+
+    assert [item.cve_id for item in kev] == ["CVE-2024-3400"]
+    assert unrelated_local == []
+
+
 def test_toolbox_retry_records_success() -> None:
     toolbox = SecurityToolbox.from_data_dir(DATA_DIR)
 

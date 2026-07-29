@@ -1,0 +1,14 @@
+{
+  "alert_id": "REALWORLD-CISA-PANOS-001",
+  "title": "Known exploited CVE-2024-3400 exposure on auth-gateway",
+  "description": "Vulnerability management reported CVE-2024-3400 on the internet-facing PAN-OS GlobalProtect gateway; no exploitation telemetry was observed.",
+  "severity_hint": "critical",
+  "destination_ip": "203.0.113.10",
+  "hostname": "auth-gateway",
+  "observed_at": "2026-07-28T17:00:00+08:00",
+  "raw": {
+    "scanner": "vulnerability-management",
+    "cve_id": "CVE-2024-3400",
+    "detection_type": "authenticated_version_match"
+  }
+}

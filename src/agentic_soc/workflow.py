@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -12,7 +13,14 @@ from langgraph.graph import END, START, StateGraph
 from .config import Settings
 from .data_access import atomic_write_text, dump_json, normalize_text
 from .observability import ObservationRuntime, build_observability
-from .reasoning import EvidenceGate, OpenAICompatibleReasoner, Reasoner, RuleBasedReasoner
+from .reasoning import (
+    GUIDANCE_SOURCE_TYPES,
+    ISSUE_POLICIES,
+    EvidenceGate,
+    OpenAICompatibleReasoner,
+    Reasoner,
+    RuleBasedReasoner,
+)
 from .schemas import (
     Alert,
     ApprovalDecision,
@@ -22,6 +30,8 @@ from .schemas import (
     InvestigationPlan,
     LogHit,
     ReasoningTrace,
+    ThreatIntelRecord,
+    ThreatIntelSnapshot,
     ToolObservation,
     TriageReport,
     VulnerabilityRecord,
@@ -109,7 +119,76 @@ def _vulnerability_evidence(
     ]
 
 
-def _log_evidence(items: list[LogHit], execution_id: str) -> list[Evidence]:
+def _threat_intel_evidence(
+    items: list[ThreatIntelRecord],
+    execution_id: str,
+    snapshot: ThreatIntelSnapshot | None,
+    max_age_days: int,
+) -> list[Evidence]:
+    if snapshot is None:
+        return []
+    age_days = max(
+        0.0,
+        (datetime.now(UTC) - snapshot.fetched_at).total_seconds() / 86_400,
+    )
+    return [
+        Evidence(
+            evidence_id=f"KEV_{item.cve_id.replace('-', '_')}",
+            source_type="threat_intel",
+            source_name=snapshot.source_name,
+            title=f"Known exploited vulnerability: {item.cve_id}",
+            excerpt=(
+                f"vendor={item.vendor_project}; product={item.product}; "
+                f"date_added={item.date_added.isoformat()}; "
+                f"ransomware_use={item.known_ransomware_campaign_use}; "
+                f"required_action={item.required_action}; description={item.short_description}"
+            ),
+            score=1.0,
+            metadata={
+                "tool_execution_id": execution_id,
+                "cve_id": item.cve_id,
+                "source_url": snapshot.source_url,
+                "catalog_version": snapshot.catalog_version,
+                "catalog_released_at": snapshot.catalog_released_at.isoformat(),
+                "fetched_at": snapshot.fetched_at.isoformat(),
+                "content_sha256": snapshot.content_sha256,
+                "due_date": item.due_date.isoformat(),
+                "known_ransomware_campaign_use": item.known_ransomware_campaign_use,
+                "age_days": round(age_days, 3),
+                "stale": age_days > max_age_days,
+            },
+        )
+        for item in items
+    ]
+
+
+def _log_evidence(items: list[LogHit], execution_id: str, alert: Alert) -> list[Evidence]:
+    def correlation_metadata(item: LogHit) -> dict[str, Any]:
+        entity_keys: list[str] = []
+        if alert.hostname and (
+            item.fields.get("hostname") == alert.hostname
+            or alert.hostname.lower() in item.message.lower()
+        ):
+            entity_keys.append("hostname")
+        if alert.source_ip and (
+            item.fields.get("source_ip") == alert.source_ip or alert.source_ip in item.message
+        ):
+            entity_keys.append("source_ip")
+        if alert.username and (
+            item.fields.get("username") == alert.username
+            or alert.username.lower() in item.message.lower()
+        ):
+            entity_keys.append("username")
+        time_correlated = bool(
+            alert.observed_at
+            and item.timestamp
+            and abs(item.timestamp - alert.observed_at) <= timedelta(hours=1)
+        )
+        return {
+            "entity_correlation_keys": entity_keys,
+            "time_correlated": time_correlated,
+        }
+
     return [
         Evidence(
             evidence_id=_evidence_id("LOG", item.log_id),
@@ -122,6 +201,9 @@ def _log_evidence(items: list[LogHit], execution_id: str) -> list[Evidence]:
                 "tool_execution_id": execution_id,
                 "log_id": item.log_id,
                 "timestamp": item.timestamp.isoformat() if item.timestamp else None,
+                "event_type": item.fields.get("event_type"),
+                "event_count": item.fields.get("count", 1),
+                **correlation_metadata(item),
             },
         )
         for item in items
@@ -156,6 +238,7 @@ class AgenticSOCSystem:
             settings.data_dir,
             retrieval_min_score=settings.retrieval_min_score,
             retrieval_relative_threshold=settings.retrieval_relative_threshold,
+            threat_intel_path=settings.threat_intel_path,
         )
         observability = build_observability(settings)
         fallback_reasoner = RuleBasedReasoner()
@@ -247,6 +330,7 @@ def build_graph(
         plan = state["investigation_plan"]
         assets: list[AssetRecord] = []
         vulnerabilities: list[VulnerabilityRecord] = []
+        threat_intelligence: list[ThreatIntelRecord] = []
         logs: list[LogHit] = []
         evidence: list[Evidence] = []
         observations: list[ToolObservation] = []
@@ -283,6 +367,27 @@ def build_graph(
                     evidence.extend(
                         _vulnerability_evidence(vulnerabilities, observation.execution_id)
                     )
+                elif step.tool == "lookup_threat_intel":
+                    intel_query = (
+                        " ".join(item.cve_id for item in vulnerabilities) or query
+                    )
+                    rows, observation = toolbox.call_with_retry(
+                        step.tool,
+                        intel_query,
+                        lambda intel_query=intel_query: toolbox.lookup_threat_intel(
+                            intel_query, limit=5
+                        ),
+                        settings.max_tool_retries,
+                    )
+                    threat_intelligence = [cast(ThreatIntelRecord, item) for item in rows]
+                    evidence.extend(
+                        _threat_intel_evidence(
+                            threat_intelligence,
+                            observation.execution_id,
+                            toolbox.threat_intel_snapshot,
+                            settings.threat_intel_max_age_days,
+                        )
+                    )
                 elif step.tool == "search_logs":
                     rows, observation = toolbox.call_with_retry(
                         step.tool,
@@ -298,7 +403,7 @@ def build_graph(
                         settings.max_tool_retries,
                     )
                     logs = [cast(LogHit, item) for item in rows]
-                    evidence.extend(_log_evidence(logs, observation.execution_id))
+                    evidence.extend(_log_evidence(logs, observation.execution_id, alert))
                 elif step.tool == "search_sop":
                     rows, observation = toolbox.call_with_retry(
                         step.tool,
@@ -324,6 +429,7 @@ def build_graph(
         return {
             "assets": assets,
             "vulnerabilities": vulnerabilities,
+            "threat_intelligence": threat_intelligence,
             "logs": logs,
             "evidence": _dedupe_evidence(evidence),
             "tool_observations": state.get("tool_observations", []) + observations,
@@ -427,7 +533,9 @@ def build_graph(
         recommended_actions = _build_recommended_actions(alert, findings)
         if approval.status == "pending":
             status = "pending_approval"
-        elif reasoning and reasoning.grounding_violations:
+        elif (reasoning and reasoning.grounding_violations) or any(
+            finding.disposition == "inconclusive" for finding in findings
+        ):
             status = "review_required"
         else:
             status = "ready"
@@ -542,6 +650,8 @@ def render_markdown_report(
     for item in evidence:
         lines.append(f"- [{item.evidence_id}] {item.title} ({item.source_name})")
         lines.append(f"  - {item.excerpt[:220].replace(chr(10), ' ')}")
+        if item.source_type == "threat_intel" and item.metadata.get("stale"):
+            lines.append("  - Warning: cached threat intelligence is stale and must be refreshed.")
     lines.extend(["", "## Tool Calls"])
     for observation in tool_observations:
         state = "ok" if observation.ok else "failed"
@@ -573,12 +683,48 @@ def report_metrics(
     grounded_confirmed = 0
     evidence_by_id = {item.evidence_id: item for item in evidence}
     for finding in confirmed:
-        source_types = {
-            evidence_by_id[evidence_id].source_type
+        policy = ISSUE_POLICIES[finding.issue_type]
+        cited_evidence = [
+            evidence_by_id[evidence_id]
             for evidence_id in finding.evidence_ids
             if evidence_id in evidence_by_id
+        ]
+        source_types = {
+            item.source_type for item in cited_evidence
         }
-        grounded_confirmed += int(len(source_types) >= 2)
+        factual_evidence = [
+            item for item in cited_evidence if item.source_type not in GUIDANCE_SOURCE_TYPES
+        ]
+        factual_sources = {
+            (item.source_type, item.source_name, str(item.metadata.get("event_type", "")))
+            for item in factual_evidence
+        }
+        event_types = {
+            str(item.metadata["event_type"])
+            for item in factual_evidence
+            if item.metadata.get("event_type")
+        }
+        correlated_telemetry = [
+            item
+            for item in factual_evidence
+            if item.source_type == "log" and item.metadata.get("entity_correlation_keys")
+        ]
+        grounded_confirmed += int(
+            policy["required_sources"].issubset(source_types)
+            and len(factual_evidence) >= policy["minimum_factual_evidence"]
+            and len(factual_sources) >= policy["minimum_factual_sources"]
+            and len(event_types) >= policy["minimum_event_types"]
+            and len(correlated_telemetry) >= policy["minimum_correlated_telemetry"]
+        )
+    threat_intel_evidence = [item for item in evidence if item.source_type == "threat_intel"]
+    valid_threat_intel_provenance = sum(
+        1
+        for item in threat_intel_evidence
+        if str(item.metadata.get("source_url", "")).startswith("https://www.cisa.gov/")
+        and len(str(item.metadata.get("content_sha256", ""))) == 64
+        and bool(item.metadata.get("fetched_at"))
+        and bool(item.metadata.get("catalog_version"))
+    )
     return {
         "tool_call_success_rate": tool_success / tool_total,
         "finding_count": float(len(findings)),
@@ -586,6 +732,14 @@ def report_metrics(
         "evidence_density": float(len(evidence)) / max(1.0, float(len(findings))),
         "citation_validity": citation_validity,
         "grounded_confirmed_rate": grounded_confirmed / len(confirmed) if confirmed else 1.0,
+        "threat_intel_provenance_validity": (
+            valid_threat_intel_provenance / len(threat_intel_evidence)
+            if threat_intel_evidence
+            else 1.0
+        ),
+        "stale_threat_intel_count": float(
+            sum(1 for item in threat_intel_evidence if item.metadata.get("stale"))
+        ),
         "grounding_violation_count": float(
             len(reasoning.grounding_violations) if reasoning else 0
         ),

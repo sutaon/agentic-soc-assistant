@@ -21,11 +21,11 @@
     {
       "cve_id": "CVE-2022-22965",
       "title": "Spring4Shell remote code execution",
-      "severity": "high",
+      "severity": "critical",
       "cvss": 9.8,
       "summary": "Java web applications may be exposed to remote code execution when vulnerable framework versions and deployment patterns align.",
       "mitigation": "Upgrade Spring Framework, validate application packaging, and inspect web access logs for exploit strings.",
-      "affected_assets": ["web-portal-01"]
+      "affected_assets": ["citizen-api-01"]
     }
   ]
 }

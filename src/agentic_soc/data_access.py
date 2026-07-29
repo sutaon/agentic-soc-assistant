@@ -7,7 +7,14 @@ from collections.abc import Iterable
 from dataclasses import asdict
 from pathlib import Path
 
-from .schemas import Alert, AssetRecord, Evidence, LogHit, VulnerabilityRecord
+from .schemas import (
+    Alert,
+    AssetRecord,
+    Evidence,
+    LogHit,
+    ThreatIntelSnapshot,
+    VulnerabilityRecord,
+)
 
 
 def read_json(path: Path) -> dict:
@@ -35,6 +42,10 @@ def load_vulnerabilities(path: Path) -> list[VulnerabilityRecord]:
     return [VulnerabilityRecord.model_validate(item) for item in read_json(path)["vulnerabilities"]]
 
 
+def load_threat_intel(path: Path) -> ThreatIntelSnapshot:
+    return ThreatIntelSnapshot.model_validate(read_json(path))
+
+
 def load_logs(path: Path) -> list[LogHit]:
     return [LogHit.model_validate(item) for item in read_jsonl(path)]
 
@@ -60,7 +71,7 @@ def load_evidence_docs(path: Path) -> list[Evidence]:
 
 def dump_json(path: Path, payload: object) -> None:
     if hasattr(payload, "model_dump"):
-        payload = payload.model_dump()
+        payload = payload.model_dump(mode="json")
     elif isinstance(payload, list):
         payload = [
             asdict(item) if hasattr(item, "__dataclass_fields__") else item for item in payload

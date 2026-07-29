@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from ipaddress import ip_address
 from typing import Any, Literal, TypedDict
 
@@ -29,6 +29,7 @@ ActionRisk = Literal["low", "medium", "high", "critical"]
 ToolName = Literal[
     "query_assets",
     "lookup_vulnerabilities",
+    "lookup_threat_intel",
     "search_logs",
     "search_sop",
 ]
@@ -107,6 +108,46 @@ class VulnerabilityRecord(BaseModel):
         return value
 
 
+class ThreatIntelRecord(BaseModel):
+    cve_id: str = Field(max_length=32, pattern=r"^CVE-\d{4}-\d{4,}$")
+    vendor_project: str = Field(max_length=300)
+    product: str = Field(max_length=300)
+    vulnerability_name: str = Field(max_length=600)
+    short_description: str = Field(max_length=6_000)
+    required_action: str = Field(max_length=6_000)
+    date_added: date
+    due_date: date
+    known_ransomware_campaign_use: Literal["Known", "Unknown"]
+    notes: str = Field(default="", max_length=12_000)
+    cwes: list[str] = Field(default_factory=list, max_length=100)
+
+
+class ThreatIntelSnapshot(BaseModel):
+    schema_version: Literal["1.0"] = "1.0"
+    source_name: Literal["CISA KEV"] = "CISA KEV"
+    source_url: str = Field(pattern=r"^https://www\.cisa\.gov/")
+    catalog_version: str = Field(max_length=100)
+    catalog_released_at: datetime
+    fetched_at: datetime
+    content_sha256: str = Field(pattern=r"^[a-f0-9]{64}$")
+    records: list[ThreatIntelRecord] = Field(max_length=10_000)
+    missing_cve_ids: list[str] = Field(default_factory=list, max_length=10_000)
+
+    @field_validator("catalog_released_at", "fetched_at")
+    @classmethod
+    def validate_snapshot_timestamp(cls, value: datetime) -> datetime:
+        if value.tzinfo is None:
+            raise ValueError("threat-intelligence timestamps must include a timezone offset")
+        return value
+
+    @model_validator(mode="after")
+    def validate_unique_records(self) -> ThreatIntelSnapshot:
+        cve_ids = [record.cve_id for record in self.records]
+        if len(cve_ids) != len(set(cve_ids)):
+            raise ValueError("threat-intelligence snapshot contains duplicate CVE records")
+        return self
+
+
 class LogHit(BaseModel):
     log_id: str
     timestamp: datetime | None = None
@@ -162,7 +203,7 @@ class ToolPlanStep(BaseModel):
 
 class InvestigationPlan(BaseModel):
     hypothesis: str = Field(min_length=1, max_length=1_000)
-    steps: list[ToolPlanStep] = Field(min_length=1, max_length=4)
+    steps: list[ToolPlanStep] = Field(min_length=1, max_length=5)
 
     @model_validator(mode="after")
     def unique_tools(self) -> InvestigationPlan:
@@ -220,6 +261,7 @@ class WorkflowState(TypedDict, total=False):
     reasoning: ReasoningTrace
     assets: list[AssetRecord]
     vulnerabilities: list[VulnerabilityRecord]
+    threat_intelligence: list[ThreatIntelRecord]
     logs: list[LogHit]
     evidence: list[Evidence]
     findings: list[Finding]
