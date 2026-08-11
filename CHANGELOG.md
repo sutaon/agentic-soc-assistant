@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Documentation
+
+- Linked the companion public Agentic SOC workbench and documented its structured response presentation.
+- Clarified that the WordPress multi-model showcase and this repository's FastAPI/MCP/LangGraph runtime are independent implementations with shared safety boundaries.
+
 ## 0.3.0 - 2026-07-29
 
 ### Added
